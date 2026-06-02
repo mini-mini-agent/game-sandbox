@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#070310" />
+<link rel="manifest" href="manifest.json" />
+<title>BUBBLE CATCHER 🧸</title>
+<style>
+  :root{ --accent:#ffd24f; --accent2:#ff6fae; --txt:#fff4ff; }
+  *{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#070310; }
+  body{ font-family:"Hiragino Sans","Noto Sans JP","Segoe UI",Arial,sans-serif; color:var(--txt);
+        user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app{ position:fixed; inset:0; }
+  canvas{ display:block; }
+
+  #hud{ position:fixed; top:calc(env(safe-area-inset-top) + 14px); left:0; right:0;
+        display:flex; justify-content:center; gap:30px; z-index:5; pointer-events:none; }
+  .stat{ text-align:center; text-shadow:0 0 14px rgba(255,210,79,.5); }
+  .stat .n{ font-size:30px; font-weight:800; color:#fff; }
+  .stat.caught .n{ color:var(--accent); }
+  .stat .l{ font-size:11px; letter-spacing:2px; opacity:.7; margin-top:3px; }
+
+  #msg{ position:fixed; left:0; right:0; top:38%; text-align:center; z-index:6; pointer-events:none;
+        font-size:46px; font-weight:900; letter-spacing:2px; opacity:0; transition:opacity .2s;
+        text-shadow:0 0 24px rgba(0,0,0,.6); }
+  #msg.show{ opacity:1; }
+  #msg.good{ color:#7fffd4; } #msg.bad{ color:#ff6f8f; }
+
+  #phase{ position:fixed; left:0; right:0; bottom:calc(env(safe-area-inset-bottom) + 100px);
+          text-align:center; z-index:5; pointer-events:none; font-weight:800; font-size:17px;
+          color:var(--accent); text-shadow:0 0 16px rgba(255,210,79,.6); letter-spacing:1px; }
+
+  #tapBtn{ position:fixed; left:50%; transform:translateX(-50%);
+           bottom:calc(env(safe-area-inset-bottom) + 24px); z-index:6;
+           padding:20px 60px; border-radius:18px; font-size:22px; font-weight:900; letter-spacing:3px;
+           border:none; color:#3a1500; background:linear-gradient(180deg,#ffe07a,#ffb300);
+           box-shadow:0 6px 0 #b06f00, 0 0 30px rgba(255,180,0,.5); }
+  #tapBtn:active{ transform:translateX(-50%) translateY(4px); box-shadow:0 2px 0 #b06f00, 0 0 30px rgba(255,180,0,.5); }
+  #tapBtn.wait{ filter:grayscale(.6) brightness(.7); }
+  .hint{ position:fixed; left:0; right:0; bottom:calc(env(safe-area-inset-bottom) + 8px);
+         text-align:center; font-size:12px; opacity:.5; z-index:5; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <div class="stat caught"><div class="n" id="caught">0</div><div class="l">GET</div></div>
+  <div class="stat"><div class="n" id="tries">0</div><div class="l">PLAYS</div></div>
+</div>
+<div id="msg"></div>
+<div id="phase">よこ位置を TAP で止める</div>
+<button id="tapBtn">TAP</button>
+<div class="hint">① よこ → ② おく → 自動キャッチ ・ ちゃんと真上に乗せないと滑るよ</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+const app=document.getElementById('app');
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x070310);
+scene.fog=new THREE.FogExp2(0x070310,0.03);
+
+const camera=new THREE.PerspectiveCamera(52, innerWidth/innerHeight, 0.1, 100);
+camera.position.set(0, 6.0, 11.2);
+camera.lookAt(0, 2.4, 0);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+app.appendChild(renderer.domElement);
+addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+/* ---------- ライト（アーケードの店内っぽく） ---------- */
+scene.add(new THREE.AmbientLight(0x4a3a7a, 0.8));
+const top=new THREE.DirectionalLight(0xffffff,0.7); top.position.set(2,10,5); scene.add(top);
+const inA=new THREE.PointLight(0xffe6b0,1.6,18); inA.position.set(-2.4,4.2,0); scene.add(inA);
+const inB=new THREE.PointLight(0xfff0d0,1.6,18); inB.position.set(2.4,4.2,0); scene.add(inB);
+const neonP=new THREE.PointLight(0xff6fae,1.0,16); neonP.position.set(0,5.6,3.2); scene.add(neonP);
+
+/* ---------- 筐体 ---------- */
+const BIN={x:3.3, z:2.5, floor:0, top:5.0};
+const machine=new THREE.Group(); scene.add(machine);
+
+// 下半身（本体）
+const bodyMat=new THREE.MeshStandardMaterial({color:0xff5b9e, roughness:0.5, metalness:0.1});
+const body=new THREE.Mesh(new THREE.BoxGeometry(BIN.x*2+0.6, 3.4, BIN.z*2+0.6), bodyMat);
+body.position.y=-1.7; machine.add(body);
+// トレイ床
+const trayMat=new THREE.MeshStandardMaterial({color:0x241a4a, roughness:0.6, metalness:0.2});
+const tray=new THREE.Mesh(new THREE.BoxGeometry(BIN.x*2, 0.4, BIN.z*2), trayMat);
+tray.position.y=-0.2; machine.add(tray);
+
+// ガラス4面（薄い透明）
+const glassMat=new THREE.MeshPhongMaterial({color:0xbfe9ff, transparent:true, opacity:0.07, side:THREE.DoubleSide, shininess:90});
+function glass(w,h, x,y,z, ry){ const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),glassMat); m.position.set(x,y,z); m.rotation.y=ry; machine.add(m); }
+glass(BIN.x*2,BIN.top, 0,BIN.top/2,-BIN.z, 0);            // 奥
+glass(BIN.x*2,BIN.top, 0,BIN.top/2, BIN.z, 0);            // 手前
+glass(BIN.z*2,BIN.top, -BIN.x,BIN.top/2,0, Math.PI/2);    // 左
+glass(BIN.z*2,BIN.top,  BIN.x,BIN.top/2,0, Math.PI/2);    // 右
+
+// ネオンの縁（光る角柱）
+const neonMat=new THREE.MeshBasicMaterial({color:0x7fffd4});
+const neonMat2=new THREE.MeshBasicMaterial({color:0xff6fae});
+function pillar(x,z,mat){ const m=new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,BIN.top,10),mat); m.position.set(x,BIN.top/2,z); machine.add(m); }
+pillar(-BIN.x,-BIN.z,neonMat); pillar(BIN.x,-BIN.z,neonMat2); pillar(-BIN.x,BIN.z,neonMat2); pillar(BIN.x,BIN.z,neonMat);
+function railH(y,mat){ const m=new THREE.Mesh(new THREE.BoxGeometry(BIN.x*2+0.14,0.1,0.1),mat); m.position.set(0,y,BIN.z); machine.add(m); const b=m.clone(); b.position.z=-BIN.z; machine.add(b);
+  const s=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.1,BIN.z*2),mat); s.position.set(BIN.x,y,0); machine.add(s); const s2=s.clone(); s2.position.x=-BIN.x; machine.add(s2); }
+railH(BIN.top,neonMat); railH(0.05,neonMat2);
+
+// マーキー看板（光る）
+const cnv=document.createElement('canvas'); cnv.width=1024; cnv.height=256;
+const cx=cnv.getContext('2d');
+cx.fillStyle='#1a0a2e'; cx.fillRect(0,0,1024,256);
+cx.font='bold 150px "Hiragino Sans",sans-serif'; cx.textAlign='center'; cx.textBaseline='middle';
+cx.shadowColor='#ffd24f'; cx.shadowBlur=40; cx.fillStyle='#ffe07a';
+cx.fillText('🧸 CATCHER', 512, 132);
+const marqueeTex=new THREE.CanvasTexture(cnv);
+const marquee=new THREE.Mesh(new THREE.BoxGeometry(BIN.x*2+0.6,1.2,0.3),
+  [new THREE.MeshBasicMaterial({color:0x2a1540}),new THREE.MeshBasicMaterial({color:0x2a1540}),
+   new THREE.MeshBasicMaterial({color:0x2a1540}),new THREE.MeshBasicMaterial({color:0x2a1540}),
+   new THREE.MeshBasicMaterial({map:marqueeTex}),new THREE.MeshBasicMaterial({color:0x2a1540})]);
+marquee.position.set(0,BIN.top+0.8,BIN.z+0.1); machine.add(marquee);
+// 看板の支柱
+const postMat=new THREE.MeshStandardMaterial({color:0xcfd6ff,metalness:0.7,roughness:0.3});
+[[-BIN.x,'l'],[BIN.x,'r']].forEach(([x])=>{ const m=new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.08,1.6,8),postMat); m.position.set(x,BIN.top+0.6,BIN.z); machine.add(m); });
+
+// 投入口（手前左）
+const CHUTE={x:-BIN.x+1.0, z:BIN.z-1.0};
+const chuteHole=new THREE.Mesh(new THREE.BoxGeometry(1.5,0.05,1.5), new THREE.MeshBasicMaterial({color:0x05010a}));
+chuteHole.position.set(CHUTE.x,0.03,CHUTE.z); machine.add(chuteHole);
+const chuteRim=new THREE.Mesh(new THREE.TorusGeometry(0.95,0.06,8,24), neonMat); chuteRim.rotation.x=Math.PI/2; chuteRim.position.set(CHUTE.x,0.06,CHUTE.z); machine.add(chuteRim);
+
+/* ---------- 照準リング（どこに降りるか） ---------- */
+const reticle=new THREE.Mesh(new THREE.RingGeometry(0.5,0.62,32),
+  new THREE.MeshBasicMaterial({color:0x7fffd4, transparent:true, opacity:0.85, side:THREE.DoubleSide}));
+reticle.rotation.x=-Math.PI/2; reticle.position.y=0.06; scene.add(reticle);
+
+/* ---------- 景品（ぬいぐるみ） ---------- */
+const PALETTE=[0xff9ec7,0xffd98a,0x9be7c4,0x9ec9ff,0xc6a8ff,0xffb0a0];
+const prizes=[];
+function makePlush(color){
+  const g=new THREE.Group();
+  const mat=new THREE.MeshStandardMaterial({color, roughness:1.0, metalness:0.0, flatShading:false});
+  const body=new THREE.Mesh(new THREE.SphereGeometry(0.5,24,20), mat); body.scale.set(1,0.86,0.92); g.add(body);
+  // ふわふわ感: 薄いシェルを重ねる
+  const fuzz=new THREE.Mesh(new THREE.SphereGeometry(0.56,20,16), new THREE.MeshBasicMaterial({color, transparent:true, opacity:0.16}));
+  fuzz.scale.copy(body.scale); g.add(fuzz);
+  // 耳
+  const ear=new THREE.Mesh(new THREE.SphereGeometry(0.18,16,14), mat);
+  const eL=ear.clone(); eL.position.set(-0.3,0.42,0); const eR=ear.clone(); eR.position.set(0.3,0.42,0); g.add(eL,eR);
+  const earIn=new THREE.MeshStandardMaterial({color:0xffffff, roughness:1});
+  const iL=new THREE.Mesh(new THREE.SphereGeometry(0.09,12,10),earIn); iL.position.set(-0.3,0.44,0.08);
+  const iR=iL.clone(); iR.position.x=0.3; g.add(iL,iR);
+  // 顔
+  const eyeMat=new THREE.MeshBasicMaterial({color:0x2a2238});
+  const ey=new THREE.Mesh(new THREE.SphereGeometry(0.06,10,10),eyeMat); ey.position.set(0.16,0.06,0.45);
+  const ey2=ey.clone(); ey2.position.x=-0.16; g.add(ey,ey2);
+  const cheekMat=new THREE.MeshBasicMaterial({color:0xff8fb0, transparent:true, opacity:0.6});
+  const ch=new THREE.Mesh(new THREE.CircleGeometry(0.07,12),cheekMat); ch.position.set(0.27,-0.04,0.4);
+  const ch2=ch.clone(); ch2.position.x=-0.27; g.add(ch,ch2);
+  const mouth=new THREE.Mesh(new THREE.TorusGeometry(0.05,0.018,8,16,Math.PI), new THREE.MeshBasicMaterial({color:0x2a2238}));
+  mouth.position.set(0,-0.06,0.46); mouth.rotation.x=Math.PI; g.add(mouth);
+  return g;
+}
+function spawnPrizes(){
+  prizes.forEach(p=>machine.remove(p.mesh)); prizes.length=0;
+  for(let i=0;i<13;i++){
+    const mesh=makePlush(PALETTE[i%PALETTE.length]);
+    const x=(Math.random()*2-1)*(BIN.x-0.9), z=(Math.random()*2-1)*(BIN.z-0.8)-0.2;
+    mesh.position.set(x,0.44,z); mesh.rotation.y=Math.random()*6.28;
+    machine.add(mesh);
+    prizes.push({mesh, baseY:0.44, ph:Math.random()*6.28, taken:false});
+  }
+}
+spawnPrizes();
+
+/* ---------- クレーン ---------- */
+const crane=new THREE.Group(); scene.add(crane);
+const chrome=new THREE.MeshStandardMaterial({color:0xeef2ff, roughness:0.2, metalness:0.85});
+const head=new THREE.Mesh(new THREE.BoxGeometry(1.0,0.45,1.0), chrome); crane.add(head);
+// 上の横レール
+const topRail=new THREE.Mesh(new THREE.BoxGeometry(BIN.x*2+0.2,0.12,0.18), chrome); topRail.position.y=BIN.top+0.4; scene.add(topRail);
+const rope=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.035,1,8), new THREE.MeshBasicMaterial({color:0xaab0d8}));
+crane.add(rope);
+const hub=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.16,0.3,12), chrome); crane.add(hub);
+const prongs=[];
+for(let i=0;i<3;i++){
+  const g=new THREE.Group();
+  const a=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.62,0.1),chrome); a.position.y=-0.31; g.add(a);
+  const t=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.34,8),chrome); t.position.set(0,-0.66,0.05); t.rotation.x=-0.6; g.add(t);
+  crane.add(g); prongs.push(g);
+}
+
+let craneX=0, craneZ=-1.4, ropeLen=0.6, prongOpen=1, swing=0;
+function layoutCrane(){
+  const tipY=BIN.top-ropeLen;
+  head.position.set(craneX,BIN.top+0.25,craneZ);
+  rope.position.set(craneX,BIN.top+0.25-ropeLen/2,craneZ); rope.scale.y=ropeLen;
+  hub.position.set(craneX,tipY,craneZ);
+  prongs.forEach((g,i)=>{ const ang=i*(Math.PI*2/3); const spread=0.16+prongOpen*0.32;
+    g.position.set(craneX,tipY,craneZ);
+    g.children[0].position.set(Math.sin(ang)*spread,-0.31,Math.cos(ang)*spread);
+    g.children[1].rotation.x=-0.6-(1-prongOpen)*0.9;
+    g.rotation.set(0,ang,0); g.rotation.z=Math.sin(swing)*0.04;
+  });
+}
+
+/* ---------- 状態機械 ---------- */
+let state='aimX', caught=0, tries=0, held=null, grabStrength=0, releaseT=0, dir=1;
+const $=id=>document.getElementById(id);
+const phaseEl=$('phase'), btn=$('tapBtn'), msgEl=$('msg');
+const RANGE_X=BIN.x-0.65, RANGE_Z=BIN.z-0.6;
+function setPhase(t,wait){ phaseEl.textContent=t; btn.classList.toggle('wait',!!wait); }
+let msgT=0;
+function flash(t,cls){ msgEl.textContent=t; msgEl.className='show '+cls; msgT=1.1; }
+
+function tap(){
+  if(state==='aimX'){ state='aimZ'; setPhase('おく位置を TAP で止める'); }
+  else if(state==='aimZ'){ state='drop'; tries++; $('tries').textContent=tries; setPhase('キャッチ中…',true); }
+}
+btn.addEventListener('click',tap);
+addEventListener('keydown',e=>{ if(e.code==='Space'){ e.preventDefault(); if(state==='aimX'||state==='aimZ') tap(); }});
+
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05);
+  swing+=dt*6;
+
+  // 景品アイドル（ふわっと呼吸）
+  for(const p of prizes){ if(p.taken) continue; p.ph+=dt*2; const s=1+Math.sin(p.ph)*0.03; p.mesh.scale.set(s,s,s); p.mesh.position.y=p.baseY+Math.sin(p.ph)*0.02; }
+
+  if(state==='aimX'){ craneX+=dir*dt*4.4; if(craneX>RANGE_X){craneX=RANGE_X;dir=-1;} if(craneX<-RANGE_X){craneX=-RANGE_X;dir=1;} }
+  else if(state==='aimZ'){ craneZ+=dir*dt*3.4; if(craneZ>RANGE_Z){craneZ=RANGE_Z;dir=-1;} if(craneZ<-RANGE_Z){craneZ=-RANGE_Z;dir=1;} }
+  else if(state==='drop'){ ropeLen+=dt*4.6; prongOpen=1; if(ropeLen>=BIN.top-0.5){ ropeLen=BIN.top-0.5; state='close'; } }
+  else if(state==='close'){
+    prongOpen-=dt*2.0;
+    if(prongOpen<=0){ prongOpen=0;
+      // 一番近い景品との距離で「掴めるか」を決める（位置合わせがスキル）
+      let best=null,bd=1e9;
+      for(const p of prizes){ if(p.taken)continue; const dx=p.mesh.position.x-craneX, dz=p.mesh.position.z-craneZ; const dd=Math.hypot(dx,dz); if(dd<bd){bd=dd;best=p;} }
+      if(best && bd<0.52){
+        held=best; held.taken=true;
+        grabStrength = bd<0.28 ? 0.92 : 0.40;   // ど真ん中=しっかり / ややズレ=滑りやすい
+        flash('つかんだ！', 'good');
+      } else { flash('スカッ', 'bad'); }
+      state='lift';
+    }
+  }
+  else if(state==='lift'){
+    ropeLen-=dt*3.6;
+    if(held){
+      held.mesh.position.set(craneX+Math.sin(swing)*0.04, BIN.top-ropeLen-0.55, craneZ);
+      held.mesh.rotation.z=Math.sin(swing)*0.12;
+      // 持ち上げ中の「滑り」判定（ぬいぐるみがツルッと落ちる）
+      if(Math.random() < (1-grabStrength)*0.035){
+        held.taken=false; held.baseY=0.44;
+        const px=held.mesh.position.x, pz=held.mesh.position.z;
+        held.mesh.position.set(px,0.44,pz); held.mesh.rotation.z=0;
+        held=null; flash('あっ滑った…', 'bad');
+      }
+    }
+    if(ropeLen<=0.6){ ropeLen=0.6; state='toChute'; }
+  }
+  else if(state==='toChute'){
+    craneX+=(CHUTE.x-craneX)*Math.min(1,dt*2.6); craneZ+=(CHUTE.z-craneZ)*Math.min(1,dt*2.6);
+    if(held){ held.mesh.position.set(craneX+Math.sin(swing)*0.05, BIN.top-ropeLen-0.55, craneZ); held.mesh.rotation.z=Math.sin(swing)*0.18; }
+    if(Math.abs(craneX-CHUTE.x)<0.06 && Math.abs(craneZ-CHUTE.z)<0.06){ state='release'; releaseT=0; }
+  }
+  else if(state==='release'){
+    releaseT+=dt; prongOpen=Math.min(1,prongOpen+dt*3);
+    if(held){ held.mesh.position.y-=dt*7; held.mesh.rotation.z+=dt*4; if(held.mesh.position.y<0.25){ machine.remove(held.mesh); caught++; $('caught').textContent=caught; held=null; flash('GET! 🎉','good'); } }
+    if(releaseT>0.7 && !held){ if(prizes.filter(p=>!p.taken).length<5) spawnPrizes(); state='reset'; }
+  }
+  else if(state==='reset'){
+    ropeLen+=(0.6-ropeLen)*Math.min(1,dt*4);
+    craneX+=(0-craneX)*Math.min(1,dt*4); craneZ+=(-1.4-craneZ)*Math.min(1,dt*4); prongOpen=1;
+    if(Math.abs(craneX)<0.05 && Math.abs(craneZ+1.4)<0.05){ craneX=0; craneZ=-1.4; state='aimX'; dir=1; setPhase('よこ位置を TAP で止める'); }
+  }
+
+  layoutCrane();
+  // 照準リング
+  const aiming=(state==='aimX'||state==='aimZ'||state==='drop'||state==='close');
+  reticle.visible=aiming; reticle.position.set(craneX,0.06,craneZ);
+  reticle.material.opacity=0.45+Math.sin(performance.now()*0.006)*0.3;
+
+  if(msgT>0){ msgT-=dt; if(msgT<=0) msgEl.className=''; }
+  inA.position.x=-2.4+Math.sin(performance.now()*0.001)*0.5;
+  renderer.render(scene,camera);
+}
+layoutCrane(); animate();
+</script>
+</body>
+</html>

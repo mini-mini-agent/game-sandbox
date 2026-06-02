@@ -1,0 +1,10 @@
+{
+  "name": "Bubble Drift",
+  "short_name": "Bubble Drift",
+  "description": "A one-touch 3D game. Hold to rise, collect the orbs.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#03070e",
+  "theme_color": "#03070e"
+}

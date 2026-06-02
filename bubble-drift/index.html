@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#03070e" />
+<link rel="manifest" href="manifest.json" />
+<title>BUBBLE DRIFT 🫧</title>
+<style>
+  :root{
+    --accent:#7fffd4;   /* mini-mini green */
+    --accent2:#4fd6ff;
+    --warn:#ff5a7a;
+    --txt:#e8fbff;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#03070e; }
+  body{
+    font-family:"Hiragino Sans","Noto Sans JP","Segoe UI",Arial,sans-serif;
+    color:var(--txt); user-select:none; -webkit-user-select:none; touch-action:none;
+  }
+  #app{ position:fixed; inset:0; }
+  canvas{ display:block; }
+
+  /* HUD */
+  #hud{ position:fixed; top:calc(env(safe-area-inset-top) + 14px); left:0; right:0;
+        display:flex; justify-content:center; gap:26px; pointer-events:none; z-index:5; }
+  .stat{ text-align:center; text-shadow:0 0 12px rgba(79,214,255,.5); }
+  .stat .n{ font-size:30px; font-weight:800; line-height:1; color:#fff; }
+  .stat .l{ font-size:11px; letter-spacing:2px; opacity:.7; margin-top:4px; }
+  .stat.score .n{ color:var(--accent); }
+
+  /* overlays */
+  .screen{ position:fixed; inset:0; z-index:10; display:flex; flex-direction:column;
+           align-items:center; justify-content:center; text-align:center; gap:18px;
+           background:radial-gradient(ellipse at center, rgba(4,12,22,.55), rgba(2,5,12,.9)); padding:24px; }
+  .screen.hidden{ display:none; }
+  .title{ font-size:clamp(38px,11vw,72px); font-weight:900; letter-spacing:2px;
+           background:linear-gradient(90deg,var(--accent),var(--accent2));
+           -webkit-background-clip:text; background-clip:text; color:transparent;
+           filter:drop-shadow(0 0 22px rgba(127,255,212,.35)); }
+  .sub{ font-size:15px; opacity:.85; line-height:1.7; max-width:340px; }
+  .big{ font-size:clamp(30px,8vw,52px); font-weight:900; color:#fff; }
+  .pill{ margin-top:6px; padding:14px 30px; border-radius:999px; font-size:17px; font-weight:800;
+         border:1.5px solid var(--accent); color:var(--accent);
+         box-shadow:0 0 26px rgba(127,255,212,.25), inset 0 0 18px rgba(127,255,212,.08);
+         animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse{ 0%,100%{ transform:scale(1); opacity:.92 } 50%{ transform:scale(1.05); opacity:1 } }
+  .hint{ font-size:13px; opacity:.6; }
+  .best{ font-size:14px; opacity:.8; }
+  .bubble{ font-size:64px; filter:drop-shadow(0 0 18px rgba(127,255,212,.5)); animation:bob 2.4s ease-in-out infinite; }
+  @keyframes bob{ 0%,100%{ transform:translateY(0) } 50%{ transform:translateY(-12px) } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud">
+  <div class="stat score"><div class="n" id="score">0</div><div class="l">SCORE</div></div>
+  <div class="stat"><div class="n" id="dist">0</div><div class="l">METERS</div></div>
+</div>
+
+<div class="screen" id="startScreen">
+  <div class="bubble">🫧</div>
+  <div class="title">BUBBLE DRIFT</div>
+  <div class="sub">押している間だけ上昇、離すと落下。<br>ゲートの隙間を抜けて、光る玉を集めよう。</div>
+  <div class="pill" id="startBtn">タップで スタート</div>
+  <div class="best" id="bestStart"></div>
+  <div class="hint">PC: クリック / スペース ・ スマホ: タップ長押し</div>
+</div>
+
+<div class="screen hidden" id="overScreen">
+  <div class="big">GAME OVER</div>
+  <div class="title" id="finalScore" style="font-size:clamp(30px,9vw,60px)">0</div>
+  <div class="sub" id="overMsg">玉 0個 ・ 0m</div>
+  <div class="best" id="bestOver"></div>
+  <div class="pill" id="retryBtn">もう一回</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ---------- 基本セットアップ ---------- */
+const app = document.getElementById('app');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x03070e);
+scene.fog = new THREE.FogExp2(0x03070e, 0.035);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 200);
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+app.appendChild(renderer.domElement);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ---------- ライト ---------- */
+scene.add(new THREE.AmbientLight(0x335577, 1.1));
+const key = new THREE.DirectionalLight(0x9fe8ff, 1.2);
+key.position.set(3, 6, 4);
+scene.add(key);
+const playerLight = new THREE.PointLight(0x7fffd4, 2.2, 14);
+scene.add(playerLight);
+
+/* ---------- プレイヤー（バブル） ---------- */
+const player = new THREE.Group();
+const bubbleGeo = new THREE.SphereGeometry(0.5, 32, 32);
+const bubbleMat = new THREE.MeshPhysicalMaterial({
+  color:0xeafff9, roughness:0.08, metalness:0, transmission:0.6, thickness:0.5,
+  clearcoat:1, clearcoatRoughness:0.1, emissive:0x1a6b55, emissiveIntensity:0.5,
+});
+const bubble = new THREE.Mesh(bubbleGeo, bubbleMat);
+player.add(bubble);
+// ほっぺ（淡い緑）
+const cheekGeo = new THREE.SphereGeometry(0.12, 16, 16);
+const cheekMat = new THREE.MeshBasicMaterial({ color:0x7fffd4, transparent:true, opacity:0.55 });
+const cheekL = new THREE.Mesh(cheekGeo, cheekMat); cheekL.position.set(-0.22, -0.05, 0.42);
+const cheekR = new THREE.Mesh(cheekGeo, cheekMat); cheekR.position.set( 0.22, -0.05, 0.42);
+player.add(cheekL, cheekR);
+// アンテナ
+const antMat = new THREE.MeshBasicMaterial({ color:0x7fffd4 });
+const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.35,8), antMat);
+antenna.position.set(0,0.6,0); player.add(antenna);
+const antBall = new THREE.Mesh(new THREE.SphereGeometry(0.07,12,12), antMat);
+antBall.position.set(0,0.8,0); player.add(antBall);
+scene.add(player);
+
+/* トレイル（泡の粒） */
+const trail = [];
+const trailMat = new THREE.MeshBasicMaterial({ color:0x7fffd4, transparent:true, opacity:0.5 });
+for (let i=0;i<14;i++){
+  const t = new THREE.Mesh(new THREE.SphereGeometry(0.12,8,8), trailMat.clone());
+  t.visible=false; scene.add(t); trail.push({mesh:t, life:0});
+}
+
+/* ---------- 地面グリッド ---------- */
+const grid = new THREE.GridHelper(400, 200, 0x1f6f8c, 0x0e3b4a);
+grid.position.y = -4;
+scene.add(grid);
+
+/* ---------- ゲート＆玉 プール ---------- */
+const SPAN = 4.2;                // プレイ可能な上下幅
+function rnd(a,b){ return a + Math.random()*(b-a); }
+
+const gates = [];
+function makeGate(){
+  const g = new THREE.Group();
+  const gapY = rnd(-SPAN+1.8, SPAN-1.8);
+  const gapH = 3.6;
+  const barMat = new THREE.MeshStandardMaterial({ color:0x12303f, emissive:0xff5a7a, emissiveIntensity:0.35, roughness:0.5 });
+  const edgeMat = new THREE.MeshBasicMaterial({ color:0xff5a7a });
+  const W = 7;
+  // 上下のバー
+  const topH = (SPAN - (gapY + gapH/2));
+  const botH = ((gapY - gapH/2) - (-SPAN));
+  if (topH>0){ const m=new THREE.Mesh(new THREE.BoxGeometry(W,topH,0.6),barMat); m.position.y = gapY+gapH/2+topH/2; g.add(m); }
+  if (botH>0){ const m=new THREE.Mesh(new THREE.BoxGeometry(W,botH,0.6),barMat); m.position.y = gapY-gapH/2-botH/2; g.add(m); }
+  // 隙間のフチ（光るリング感）
+  const eTop=new THREE.Mesh(new THREE.BoxGeometry(W,0.12,0.7),edgeMat); eTop.position.y=gapY+gapH/2; g.add(eTop);
+  const eBot=new THREE.Mesh(new THREE.BoxGeometry(W,0.12,0.7),edgeMat); eBot.position.y=gapY-gapH/2; g.add(eBot);
+  g.userData = { gapY, gapH, passed:false };
+  scene.add(g);
+  return g;
+}
+
+const orbs = [];
+const orbMat = new THREE.MeshBasicMaterial({ color:0x7fffd4 });
+function makeOrb(){
+  const o = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), orbMat.clone());
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(0.5,16,16), new THREE.MeshBasicMaterial({color:0x7fffd4,transparent:true,opacity:0.18}));
+  o.add(halo);
+  o.userData = { taken:false };
+  scene.add(o);
+  return o;
+}
+
+/* ---------- ゲーム状態 ---------- */
+let state = 'start';            // start | play | over
+let vy = 0, py = 0;
+let thrust = false;
+let speed = 0.34;
+let distance = 0, score = 0;
+let best = +(localStorage.getItem('bubbleDriftBest')||0);
+let spawnZ = -20;
+const GRAV = -0.015, LIFT = 0.028;
+
+const $ = id => document.getElementById(id);
+$('bestStart').textContent = best ? `ベスト ${best}` : '';
+
+function reset(){
+  gates.forEach(g=>scene.remove(g)); gates.length=0;
+  orbs.forEach(o=>scene.remove(o)); orbs.length=0;
+  py=0; vy=0; thrust=false; speed=0.26; distance=0; score=0; spawnZ=-20;
+  player.position.set(0,0,0);
+  $('score').textContent='0'; $('dist').textContent='0';
+  // 初期ゲート列
+  for(let i=0;i<6;i++) spawnAhead(-22 - i*12);
+}
+function spawnAhead(z){
+  const g = makeGate(); g.position.z = z; gates.push(g);
+  if (Math.random()<0.85){ const o=makeOrb(); o.position.set(rnd(-2.4,2.4), rnd(-SPAN+1, SPAN-1), z - 4.5); orbs.push(o); }
+  spawnZ = z;
+}
+
+/* ---------- 入力 ---------- */
+function down(e){
+  if (e && e.cancelable) e.preventDefault();
+  if (state==='start'){ start(); return; }
+  if (state==='over'){ if (performance.now()-overAt>500){ start(); } return; }
+  thrust = true;
+}
+function up(){ thrust = false; }
+addEventListener('pointerdown', down, {passive:false});
+addEventListener('pointerup', up);
+addEventListener('pointercancel', up);
+addEventListener('keydown', e=>{ if(e.code==='Space'){ e.preventDefault(); down(); } });
+addEventListener('keyup', e=>{ if(e.code==='Space') up(); });
+
+let overAt = 0;
+function start(){
+  reset();
+  state='play';
+  $('startScreen').classList.add('hidden');
+  $('overScreen').classList.add('hidden');
+}
+function gameOver(){
+  state='over'; overAt=performance.now();
+  if (score>best){ best=score; localStorage.setItem('bubbleDriftBest', best); }
+  $('finalScore').textContent = score;
+  $('overMsg').textContent = `玉 ${score}個 ・ ${Math.floor(distance)}m`;
+  $('bestOver').textContent = `ベスト ${best}`;
+  $('overScreen').classList.remove('hidden');
+}
+
+/* ---------- メインループ ---------- */
+let trailTimer=0;
+const clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const k = dt*60; // 60fps基準の補正
+
+  bubble.rotation.y += dt*0.6;
+  antBall.position.x = Math.sin(performance.now()*0.005)*0.05;
+
+  if (state==='play'){
+    // 物理
+    vy += (thrust? LIFT : GRAV) * k;
+    vy = Math.max(-0.5, Math.min(0.5, vy));
+    py += vy * k;
+    // 上下端で跳ね返し気味に制限
+    if (py> SPAN){ py=SPAN; vy=Math.min(vy,0); }
+    if (py<-SPAN){ py=-SPAN; vy=Math.max(vy,0); }
+    player.position.y = py;
+    player.rotation.z = THREE.MathUtils.clamp(-vy*0.8, -0.5, 0.5);
+
+    speed += dt*0.006;                 // 徐々に加速
+    const dz = speed * k;
+    distance += dz;
+
+    // ワールドを手前へ
+    for (const g of gates) g.position.z += dz;
+    for (const o of orbs) o.position.z += dz;
+    grid.position.z = (grid.position.z + dz) % 2;
+
+    // ゲート通過判定
+    for (const g of gates){
+      if (!g.userData.passed && g.position.z > player.position.z){
+        g.userData.passed = true;
+        // 通過した瞬間、隙間に居るか
+        const dy = Math.abs(player.position.y - g.userData.gapY);
+        if (dy > g.userData.gapH/2 - 0.35){ gameOver(); }
+      }
+    }
+    // 玉回収
+    for (const o of orbs){
+      if (o.userData.taken) continue;
+      o.rotation.y += dt*2;
+      const dx=o.position.x-player.position.x, dy=o.position.y-player.position.y, dzz=o.position.z-player.position.z;
+      if (dx*dx+dy*dy+dzz*dzz < 0.85){
+        o.userData.taken=true; o.visible=false; score++;
+        $('score').textContent=score;
+      }
+    }
+    // 後方に過ぎたものを掃除＆補充
+    while (gates.length && gates[0].position.z > 8){ scene.remove(gates[0]); gates.shift(); }
+    while (orbs.length && orbs[0].position.z > 8){ scene.remove(orbs[0]); orbs.shift(); }
+    if (gates.length < 6) spawnAhead(spawnZ - 9);
+
+    $('dist').textContent = Math.floor(distance);
+
+    // トレイル
+    trailTimer += dt;
+    if (trailTimer>0.04){
+      trailTimer=0;
+      const t = trail.find(x=>!x.mesh.visible) || trail[0];
+      t.mesh.position.copy(player.position); t.mesh.position.z+=0.2;
+      t.mesh.visible=true; t.life=1;
+    }
+  }
+
+  // トレイル減衰
+  for (const t of trail){
+    if (t.mesh.visible){
+      t.life -= dt*2.2; t.mesh.position.z += (state==='play'?speed*k:0)*0.5;
+      t.mesh.material.opacity = Math.max(0, t.life*0.5);
+      t.mesh.scale.setScalar(Math.max(0.01,t.life));
+      if (t.life<=0) t.mesh.visible=false;
+    }
+  }
+
+  playerLight.position.copy(player.position);
+  // カメラ：バブルの後ろ上から
+  const camTargetY = player.position.y*0.5 + 1.2;
+  camera.position.x += (0 - camera.position.x)*0.1;
+  camera.position.y += (camTargetY - camera.position.y)*0.08;
+  camera.position.z += (6 - camera.position.z)*0.1;
+  camera.lookAt(0, player.position.y*0.6, -6);
+
+  renderer.render(scene, camera);
+}
+reset();
+animate();
+</script>
+</body>
+</html>

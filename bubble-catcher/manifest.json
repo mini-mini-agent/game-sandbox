@@ -1,0 +1,10 @@
+{
+  "name": "Bubble Catcher",
+  "short_name": "Bubble Catcher",
+  "description": "A claw machine. Tap to stop, then catch the bubbles.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0a0618",
+  "theme_color": "#0a0618"
+}
