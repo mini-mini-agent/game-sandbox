@@ -1,0 +1,10 @@
+{
+  "name": "Bubble Crowd",
+  "short_name": "Bubble Crowd",
+  "description": "Swipe to steer your crowd, grow through gates, crash the red army.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#0b1226",
+  "theme_color": "#0b1226"
+}

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#0b1226" />
+<link rel="manifest" href="manifest.json" />
+<title>BUBBLE CROWD 🫧</title>
+<style>
+  :root{ --blue:#5fd0ff; --green:#7fffd4; --red:#ff5a6e; --txt:#eaf6ff; }
+  *{ margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#0b1226; }
+  body{ font-family:"Hiragino Sans","Noto Sans JP","Segoe UI",Arial,sans-serif; color:var(--txt);
+        user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app{ position:fixed; inset:0; }
+  canvas{ display:block; }
+  #hud{ position:fixed; top:calc(env(safe-area-inset-top) + 12px); left:0; right:0;
+        display:flex; justify-content:center; gap:34px; z-index:5; pointer-events:none; }
+  .stat{ text-align:center; text-shadow:0 0 14px rgba(95,208,255,.5); }
+  .stat .n{ font-size:34px; font-weight:900; color:#fff; line-height:1; }
+  .stat.count .n{ color:var(--green); }
+  .stat .l{ font-size:11px; letter-spacing:2px; opacity:.7; margin-top:4px; }
+  .screen{ position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; align-items:center;
+           justify-content:center; text-align:center; gap:16px; padding:24px;
+           background:radial-gradient(ellipse at center, rgba(11,18,38,.5), rgba(5,8,18,.92)); }
+  .screen.hidden{ display:none; }
+  .title{ font-size:clamp(34px,10vw,64px); font-weight:900; letter-spacing:2px;
+          background:linear-gradient(90deg,var(--green),var(--blue)); -webkit-background-clip:text; background-clip:text; color:transparent;
+          filter:drop-shadow(0 0 22px rgba(127,255,212,.35)); }
+  .sub{ font-size:15px; opacity:.85; line-height:1.7; max-width:330px; }
+  .big{ font-size:clamp(28px,8vw,50px); font-weight:900; color:#fff; }
+  .pill{ margin-top:6px; padding:15px 34px; border-radius:999px; font-size:18px; font-weight:800;
+         border:1.5px solid var(--green); color:var(--green); box-shadow:0 0 26px rgba(127,255,212,.25);
+         animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse{ 0%,100%{transform:scale(1)} 50%{transform:scale(1.05)} }
+  .bub{ font-size:60px; animation:bob 2.4s ease-in-out infinite; filter:drop-shadow(0 0 16px rgba(127,255,212,.5)); }
+  @keyframes bob{ 0%,100%{transform:translateY(0)} 50%{transform:translateY(-10px)} }
+  .best{ font-size:14px; opacity:.8; }
+  .hint{ font-size:12px; opacity:.55; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <div class="stat count"><div class="n" id="count">0</div><div class="l">CROWD</div></div>
+  <div class="stat"><div class="n" id="dist">0</div><div class="l">METERS</div></div>
+</div>
+
+<div class="screen" id="startScreen">
+  <div class="bub">🫧</div>
+  <div class="title">BUBBLE CROWD</div>
+  <div class="sub">指で左右にスワイプして群れを動かす。<br>＋ や × のゲートで仲間を増やし、<br>赤い敵より多い数でぶつかって突破！</div>
+  <div class="pill" id="startBtn">タップで スタート</div>
+  <div class="best" id="bestStart"></div>
+  <div class="hint">PC: マウス / ← →</div>
+</div>
+
+<div class="screen hidden" id="overScreen">
+  <div class="big" id="overTitle">GAME OVER</div>
+  <div class="title" id="finalScore" style="font-size:clamp(30px,9vw,58px)">0</div>
+  <div class="sub" id="overMsg"></div>
+  <div class="best" id="bestOver"></div>
+  <div class="pill" id="retryBtn">もう一回</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+const app=document.getElementById('app');
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x0b1226);
+scene.fog=new THREE.Fog(0x0b1226, 18, 46);
+
+const camera=new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 200);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+app.appendChild(renderer.domElement);
+addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+scene.add(new THREE.AmbientLight(0x8090c0,1.0));
+const sun=new THREE.DirectionalLight(0xffffff,1.0); sun.position.set(4,10,6); scene.add(sun);
+
+/* ---- トラック ---- */
+const LANE=3.2;
+const trackMat=new THREE.MeshStandardMaterial({color:0x14203f, roughness:0.9});
+const track=new THREE.Mesh(new THREE.PlaneGeometry(LANE*2+1.2, 400), trackMat);
+track.rotation.x=-Math.PI/2; track.position.z=-180; scene.add(track);
+// 走行ライン（流れる縞）
+const stripeMat=new THREE.MeshBasicMaterial({color:0x1d2d57});
+const stripes=[];
+for(let i=0;i<40;i++){ const s=new THREE.Mesh(new THREE.PlaneGeometry(LANE*2+1.2,1.4),stripeMat); s.rotation.x=-Math.PI/2; s.position.set(0,0.01,-i*5); scene.add(s); stripes.push(s); }
+// 縁ネオン
+const edgeMat=new THREE.MeshBasicMaterial({color:0x5fd0ff});
+[-1,1].forEach(d=>{ const e=new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,400),edgeMat); e.position.set(d*(LANE+0.5),0.06,-180); scene.add(e); });
+
+/* ---- 群衆（バブル）InstancedMesh ---- */
+const CAP=160;
+const R=0.17;
+function discOffsets(n){ const a=[]; for(let i=0;i<n;i++){ const r=0.95*Math.sqrt(i/n)*2.0; const t=i*2.399963; a.push([Math.cos(t)*r, Math.sin(t)*r]); } return a; }
+const OFF=discOffsets(CAP);
+
+const sphere=new THREE.SphereGeometry(R,12,10);
+const playerMat=new THREE.MeshStandardMaterial({color:0x6fe0ff, roughness:0.25, emissive:0x16465e, emissiveIntensity:0.4});
+const crowd=new THREE.InstancedMesh(sphere, playerMat, CAP); crowd.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(crowd);
+const enemyMat=new THREE.MeshStandardMaterial({color:0xff5a6e, roughness:0.3, emissive:0x5e1620, emissiveIntensity:0.4});
+const enemyMesh=new THREE.InstancedMesh(sphere.clone(), enemyMat, CAP); enemyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(enemyMesh);
+
+const dummy=new THREE.Object3D();
+function drawCrowd(mesh, n, cx, cz, t){
+  const c=Math.max(0, Math.min(CAP, n));
+  for(let i=0;i<c;i++){ const [ox,oz]=OFF[i];
+    dummy.position.set(cx+ox, R+Math.abs(Math.sin(t*6+i))*0.12, cz+oz);
+    dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i,dummy.matrix);
+  }
+  mesh.count=c; mesh.instanceMatrix.needsUpdate=true;
+}
+
+/* ---- ラベル（Sprite） ---- */
+function labelSprite(text, color){
+  const c=document.createElement('canvas'); c.width=256; c.height=128;
+  const x=c.getContext('2d');
+  x.fillStyle='rgba(0,0,0,0)'; x.fillRect(0,0,256,128);
+  // 角丸背景
+  x.fillStyle=color; roundRect(x,18,28,220,72,20); x.fill();
+  x.fillStyle='#fff'; x.font='bold 56px "Hiragino Sans",sans-serif'; x.textAlign='center'; x.textBaseline='middle';
+  x.fillText(text,128,66);
+  const tex=new THREE.CanvasTexture(c);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex, transparent:true}));
+  s.scale.set(1.6,0.8,1); return s;
+}
+function roundRect(x,a,b,w,h,r){ x.beginPath(); x.moveTo(a+r,b); x.arcTo(a+w,b,a+w,b+h,r); x.arcTo(a+w,b+h,a,b+h,r); x.arcTo(a,b+h,a,b,r); x.arcTo(a,b,a+w,b,r); x.closePath(); }
+
+/* ---- ゲート＆敵 スポーン ---- */
+const items=[]; // {type:'gate'|'enemy', z, ...}
+let spawnZ=-30;
+function gateOp(){ return Math.random()<0.5 ? {k:'+', v:Math.floor(rnd(8,32))} : {k:'×', v:Math.floor(rnd(2,4))}; }
+function rnd(a,b){ return a+Math.random()*(b-a); }
+
+function spawnGate(z){
+  const g=new THREE.Group(); g.position.z=z;
+  const opL=gateOp(), opR=gateOp();
+  [[-1,opL],[1,opR]].forEach(([d,op])=>{
+    const good = op.k==='×' || op.v>0;
+    const col = good ? 'rgba(40,150,90,0.92)' : 'rgba(170,40,55,0.92)';
+    const panel=new THREE.Mesh(new THREE.BoxGeometry(LANE-0.1,2.4,0.16),
+      new THREE.MeshStandardMaterial({color: good?0x1d8a55:0xb03040, transparent:true, opacity:0.45, emissive:good?0x1d8a55:0xb03040, emissiveIntensity:0.3}));
+    panel.position.set(d*(LANE/2),1.2,0); g.add(panel);
+    const lbl=labelSprite(op.k+op.v, col); lbl.position.set(d*(LANE/2),2.0,0.2); g.add(lbl);
+  });
+  scene.add(g); items.push({type:'gate', z, obj:g, opL, opR, done:false});
+}
+function spawnEnemy(z, count){
+  const e=new THREE.Group(); e.position.z=z;
+  const lbl=labelSprite(''+count, 'rgba(170,40,55,0.95)'); lbl.position.set(0,1.6,0); e.add(lbl);
+  scene.add(e); items.push({type:'enemy', z, obj:e, count, n:count, done:false});
+}
+
+/* ---- 状態 ---- */
+let state='start';
+let N=0, centerX=0, targetX=0, speed=12, distance=0, t=0;
+let best=+(localStorage.getItem('bubbleCrowdBest')||0);
+let nextSpawn=0, spawnGap=10, enemyEvery=0;
+const $=id=>document.getElementById(id);
+$('bestStart').textContent = best?`ベスト ${best}`:'';
+
+function reset(){
+  items.forEach(it=>scene.remove(it.obj)); items.length=0;
+  N=18; centerX=0; targetX=0; speed=12; distance=0; t=0; nextSpawn=-18; spawnGap=11; enemyEvery=0;
+  $('count').textContent=N; $('dist').textContent=0;
+}
+function start(){ reset(); state='play'; $('startScreen').classList.add('hidden'); $('overScreen').classList.add('hidden'); }
+let overAt=0;
+function gameOver(win){
+  state='over'; overAt=performance.now();
+  const sc=Math.floor(distance);
+  if(N>best){ best=N; localStorage.setItem('bubbleCrowdBest',N); }
+  $('overTitle').textContent = win?'CLEAR! 🎉':'GAME OVER';
+  $('finalScore').textContent = win? N : Math.floor(distance)+'m';
+  $('overMsg').textContent = win? `最大 ${N} の群れで突破！` : `${Math.floor(distance)}m ・ 最大群れ ${N}`;
+  $('bestOver').textContent = `ベスト群れ ${best}`;
+  $('overScreen').classList.remove('hidden');
+}
+
+/* ---- 入力（スワイプ/マウスで左右） ---- */
+let dragging=false, lastX=0;
+function px(e){ return (e.touches?e.touches[0].clientX:e.clientX); }
+addEventListener('pointerdown',e=>{
+  if(state==='start'){ start(); return; }
+  if(state==='over'){ if(performance.now()-overAt>400) start(); return; }
+  dragging=true; lastX=e.clientX;
+});
+addEventListener('pointermove',e=>{ if(!dragging||state!=='play')return; const dx=(e.clientX-lastX)/innerWidth; lastX=e.clientX; targetX=Math.max(-LANE+0.4, Math.min(LANE-0.4, targetX+dx*LANE*2.6)); });
+addEventListener('pointerup',()=>dragging=false);
+addEventListener('keydown',e=>{ if(state!=='play'){ if(e.code==='Space'){ if(state==='start')start(); else if(performance.now()-overAt>400)start(); } return; }
+  if(e.code==='ArrowLeft') targetX=Math.max(-LANE+0.4,targetX-0.8);
+  if(e.code==='ArrowRight') targetX=Math.min(LANE-0.4,targetX+0.8); });
+
+/* ---- ループ ---- */
+const PZ=2;  // 群衆のz位置（カメラ前）
+const clock=new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),0.05); t+=dt;
+
+  if(state==='play'){
+    centerX += (targetX-centerX)*Math.min(1,dt*10);
+    speed += dt*0.25;
+    const dz=speed*dt; distance+=dz;
+
+    // 縞流し
+    for(const s of stripes){ s.position.z+=dz; if(s.position.z>6) s.position.z-=200; }
+
+    // スポーン
+    while(nextSpawn > -60){ /* noop */ break; }
+    if(distance > nextSpawnDist()){ doSpawn(); }
+
+    // アイテム前進＆判定
+    for(const it of items){
+      it.obj.position.z += dz;
+      if(it.done) continue;
+      if(it.type==='gate' && it.obj.position.z > PZ){
+        it.done=true;
+        const op = centerX<0 ? it.opL : it.opR;
+        if(op.k==='+') N+=op.v; else N=Math.floor(N*op.v);
+        N=Math.max(0,N); $('count').textContent=N; pop(centerX);
+      }
+      if(it.type==='enemy' && it.obj.position.z > PZ-0.3){
+        it.done=true;
+        if(N>=it.count){ N-=it.count; $('count').textContent=N; pop(0); if(N<=0){ gameOver(false); } }
+        else { N=0; $('count').textContent=0; gameOver(false); }
+      }
+    }
+    while(items.length && items[0].obj.position.z>8){ scene.remove(items[0].obj); items.shift(); }
+    $('dist').textContent=Math.floor(distance);
+  }
+
+  // 描画
+  drawCrowd(crowd, N, centerX, PZ, t);
+  // 直近の敵を赤群で描画
+  enemyMesh.count=0;
+  const ne=items.find(it=>it.type==='enemy'&&!it.done);
+  if(ne){ drawCrowd(enemyMesh, ne.count, 0, ne.obj.position.z, t*0.7); }
+  else { enemyMesh.count=0; enemyMesh.instanceMatrix.needsUpdate=true; }
+
+  // カメラ
+  camera.position.set(centerX*0.35, 6.2, PZ+9);
+  camera.lookAt(centerX*0.2, 1.0, PZ-8);
+  popUpdate(dt);
+  renderer.render(scene,camera);
+}
+
+let lastSpawnDist=8;
+function nextSpawnDist(){ return lastSpawnDist; }
+function doSpawn(){
+  enemyEvery++;
+  const z = PZ - 42;
+  if(enemyEvery%3===0){ const c=Math.floor(rnd(10, 18+distance*0.5)); spawnEnemy(z, c); }
+  else spawnGate(z);
+  lastSpawnDist = distance + rnd(9,13);
+}
+
+/* ---- ポップ演出 ---- */
+const pops=[];
+const popMat=new THREE.MeshBasicMaterial({color:0x7fffd4, transparent:true});
+function pop(x){ for(let i=0;i<8;i++){ const m=new THREE.Mesh(new THREE.SphereGeometry(0.1,6,6),popMat.clone()); m.position.set(x+rnd(-1,1),1+rnd(0,1),PZ); m.userData={vy:rnd(2,5),vx:rnd(-2,2),life:1}; scene.add(m); pops.push(m);} }
+function popUpdate(dt){ for(let i=pops.length-1;i>=0;i--){ const m=pops[i]; m.userData.life-=dt*2; m.position.y+=m.userData.vy*dt; m.position.x+=m.userData.vx*dt; m.material.opacity=Math.max(0,m.userData.life); if(m.userData.life<=0){ scene.remove(m); pops.splice(i,1);} } }
+
+reset(); animate();
+</script>
+</body>
+</html>
